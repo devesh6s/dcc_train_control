@@ -384,6 +384,9 @@ async function handleCommand(body) {
 
     switch (type) {
       case 'throttle': {
+        // speed is locked during a calibration run — the loco must stay at the
+        // fixed crawl speed so the journey length stays consistent
+        if (track.journeyActive) return { ok: false, result: 'CALIBRATING', error: `speed is locked at ${START_PCT}% during calibration — finish the calibration run first` };
         const p = Number(body.percent);
         if (!Number.isFinite(p) || p < 0 || p > 100) return { ok: false, result: 'BAD_REQUEST', error: 'percent must be 0..100' };
         if (p === 0) {
@@ -415,6 +418,9 @@ async function handleCommand(body) {
       case 'direction': {
         const d = String(body.direction || '');
         if (d !== 'forward' && d !== 'reverse') return { ok: false, result: 'BAD_REQUEST', error: "direction must be 'forward' or 'reverse'" };
+        // direction is locked during a calibration run — reversing mid-pass
+        // would ruin the home→end calibration
+        if (track.journeyActive) return { ok: false, result: 'CALIBRATING', error: 'direction is locked during calibration — the loco is running its home→end pass' };
         // boundary rejection (backstop for the UI's disabled buttons):
         // at the start position no further reverse, at the end no further forward.
         // Re-anchor with a journey start (or move the loco) if the tracked
@@ -665,7 +671,7 @@ const server = http.createServer((req, res) => {
         power: state.power,
         lastCommand: state.lastCommand,
         events: state.events,
-        cal: CAL, slot: SLOT, port: COM_PORT, busy, queue: cmdQueue.length,
+        cal: CAL, slot: SLOT, port: COM_PORT, busy, queue: cmdQueue.length, startPct: START_PCT,
         position: {
           netSeconds: track.netSeconds, // + forward of home, - reverse of home
           pctOfJourney: track.journeySeconds > 0 ? (track.netSeconds / track.journeySeconds) * 100 : null,

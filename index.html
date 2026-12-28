@@ -206,7 +206,8 @@
     The progress bar always shows where the loco is on the track (start = 0%, end = 100%) and remembers the last position while it's stopped.
     Auto-stop guards: running reverse, the loco stops by itself at the start position; once the end of the track is marked, running forward stops it at 100%.
     Stopped at the end of the track? The STOP button lights up — and blocked direction buttons show grey (disabled), not blue.
-    Stops are commanded ~1.5 s early to account for the roll-out (bus latency + braking after the stop command), so the loco settles right on the target — tune with DCS52_SETTLE_S on the server if it consistently overshoots or comes up short.
+    Stops are commanded early to absorb the roll-out (bus latency + braking after the stop command) so the loco settles right on the target: ~1.5 s before for reverse stops (DCS52_SETTLE_S) and ~3.5 s before for forward stops (DCS52_FWD_SETTLE_S) — tune the matching one on the server if it consistently overshoots or comes up short.
+    During calibration (the ▶ Calibrate boundaries run) the speed is locked at 3% and the direction is locked too — the slider and FWD/REV go grey and any such command is refused until the run is finished; only the journey button stays live, because it is the stop.
     The position clock skips the first ~3 s of every start (decoder warm-up — the loco is still ramping) and adds ~1 s of braking roll-out at every stop, so quick start/stop cycles no longer drift the home position (tune with DCS52_START_DELAY_S / DCS52_STOP_ROLL_S).
     Commands are queued on the server instead of being rejected BUSY: rapid taps and slider drags execute in order, a newer slider value supersedes an older queued one, and Emergency Stop flushes the queue. “N queued” appears under the throttle while commands wait.
     Cutting track power (manually or automatically) resets the decoder to defaults, so the function/direction buttons reset too — the next movement re-arms the headlight.
@@ -312,14 +313,20 @@ function paintSlider(p) {
   loconetEl.textContent = p <= 0 ? 'speed 0 (stop)' : `speed ${pctToSpeed(p)} on the bus`;
 }
 
-// boundary locks (physical, not bus-related): at home no reverse, at the end
+// control locks (physical, not bus-related): at home no reverse, at the end
 // no forward. Everything else stays live — the server queues commands
 // instead of refusing them, so there is nothing to lock out locally.
+// Exception: during a calibration run the speed is locked at the fixed crawl
+// speed and the direction is locked (the loco must not be sped up / slowed /
+// reversed mid-pass). The server enforces this too — a throttled or direction
+// command sent while calibrating comes back CALIBRATING.
 let posLocks = { fwd: false, rev: false, journey: false };
-function applyPosLocks() {
-  $('fwd').disabled = posLocks.fwd;
-  $('rev').disabled = posLocks.rev;
-  $('journeyBtn').disabled = posLocks.journey;
+function applyControlLocks() {
+  const cal = journeyActive; // true while the home→end calibration pass is running
+  $('slider').disabled = cal;
+  $('fwd').disabled = cal || posLocks.fwd;
+  $('rev').disabled = cal || posLocks.rev;
+  $('journeyBtn').disabled = posLocks.journey; // journey stays live during calibration — it is the stop
 }
 
 function logLine(text, cls) {
@@ -350,8 +357,8 @@ async function send(cmd) {
                     cmd.type === 'power' ? ` ${cmd.on ? 'ON' : 'OFF'}` :
                     cmd.type === 'journey' ? ` ${cmd.action}` : '';
       logLine(`${cmd.type}${extra} → OK ${j.note || ''}  [${j.tx || ''}]`, 'ok');
-    } else if (j.result === 'SUPERSEDED' || j.result === 'DROPPED') {
-      // replaced by a newer command — the final command's result is what counts
+    } else if (j.result === 'SUPERSEDED' || j.result === 'DROPPED' || j.result === 'CALIBRATING') {
+      // replaced by a newer command / locked during calibration — quiet info, not a failure
       logLine(`${cmd.type} → ${j.result.toLowerCase()} (${j.error})`, 'info');
     } else {
       setStatus(`${j.result} — ${j.error || 'command failed'}`, 'bad');
@@ -483,7 +490,13 @@ function applyState(s) {
     const atHome = pos.pctOfJourney != null ? pos.pctOfJourney <= 0 : pos.netSeconds <= 0;
     const atEnd = pos.pctOfJourney != null ? pos.pctOfJourney >= 100 : false;
     posLocks = { fwd: atEnd, rev: atHome, journey: atEnd };
-    applyPosLocks();
+    applyControlLocks();
+    if (journeyActive) {
+      // speed + direction are locked for the duration of the calibration pass
+      loconetEl.textContent = `🔒 locked at ${s.startPct}% — calibrating…`;
+      $('slider').title = `speed is locked at ${s.startPct}% during calibration`;
+      $('fwd').title = $('rev').title = 'locked during calibration';
+    }
     // stopped at the end: draw attention to STOP (the blocked direction button just went grey)
     $('stopBtn').classList.toggle('attn', atEnd && s.percent === 0);
     $('fwd').title = atEnd ? 'disabled — loco is at the end of the track' : 'run forward (starts at 3%)';
