@@ -55,7 +55,9 @@ Together these keep a quick start/stop near a reference point at the same positi
 2. At the end of the track press **■ Stop** → that position becomes the end (100%).
 3. The bar now shows true % of track, and the green marker shows the loco’s position.
 
-While the calibration run is in progress the **speed is locked at 3% and the direction is locked** — the slider and FWD/REV grey out in the UI, and any throttle or direction command is refused by the server with `CALIBRATING` until the run is finished. Only the journey button stays live, because it is the stop. This keeps the journey length consistent (the loco can't be sped up, slowed, or reversed mid-pass).
+While the calibration run is in progress the **speed is locked at 3% and the direction is locked** — the slider and FWD/REV grey out in the UI, and any throttle, direction, or marker-drive command is refused by the server with `CALIBRATING` until the run is finished. Only the journey button stays live, because it is the stop. This keeps the journey length consistent (the loco can't be sped up, slowed, or reversed mid-pass).
+
+The journey **bar stays empty (gently pulsing) during the run**, because the end of the track isn't known yet — there's no % of track to display, and drawing the bar full (against the loco's *furthest* point, which is just where it is now) would misleadingly read as the loco racing to the end. The label under the bar shows the running seconds from home instead. Once the end is marked, the bar switches to true % of track.
 
 ### Auto-drive (drag the green marker)
 - Drag the green marker on the journey bar to any position → the loco **drives there automatically at 3% and stops on arrival**.

@@ -454,6 +454,8 @@ async function handleCommand(body) {
         break;
       }
       case 'driveTo': {
+        // locked during a calibration run — a marker drive would fight the pass
+        if (track.journeyActive) return { ok: false, result: 'CALIBRATING', error: 'locked during calibration — finish the run first' };
         // drag the green marker to a position: crawl to it, auto-stop on arrival
         if (track.journeySeconds <= 0) {
           return { ok: false, result: 'BAD_REQUEST', error: 'no track scale yet — calibrate boundaries first' };
