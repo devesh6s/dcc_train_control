@@ -21,8 +21,7 @@ Requirements: Node.js 18+, DCS52 on a serial port (default `COM3`), loco on Loco
 | `DCS52_WEB_PORT` | `8520` | web/API port |
 | `DCS52_COM` | `COM3` | DCS52 USB serial port |
 | `DCS52_SETTLE_S` | `1.5` | auto-stop settle lead, in running-seconds (see *Auto-stops*) |
-| `DCS52_START_DELAY_S` | `3` | motion warm-up skip for **reverse**, in seconds (see *Motion model*) |
-| `DCS52_FWD_START_DELAY_S` | `5` | motion warm-up skip for **forward** (default `START_DELAY_S + 2`) |
+| `DCS52_START_DELAY_S` | `3` | motion warm-up skip, in seconds (see *Motion model*) |
 | `DCS52_STOP_ROLL_S` | `1` | braking roll-out added on every stop, in seconds |
 | `DCS52_IDLE_MS` | `120000` | idle auto power-off delay (ms) |
 
@@ -40,7 +39,7 @@ The rules the server enforces for the loco — read before driving.
 
 ### Motion model (why home doesn't drift)
 The position clock models the decoder's real motion profile instead of raw command time:
-- **Warm-up skip** — the first seconds of every start are not counted: a sound decoder takes a few seconds to actually get rolling (speaker spin-up + motor ramp), so counting that time booked ~2 s of phantom distance on every start/stop cycle and drifted the home mark. The skip is direction-dependent because the decoder ramps up slower in forward: reverse skips `DCS52_START_DELAY_S` (default 3 s), forward skips `DCS52_FWD_START_DELAY_S` (default 5 s) — measured on this loco, forward from home otherwise overshoots the end by 1–2 s while returning to home lands on target.
+- **Warm-up skip** — the first `DCS52_START_DELAY_S` seconds (default 3) of every start are not counted: a sound decoder takes a few seconds to actually get rolling (speaker spin-up + motor ramp), so counting that time booked ~2 s of phantom distance on every start/stop cycle and drifted the home mark.
 - **Roll-out add** — every stop from motion adds `DCS52_STOP_ROLL_S` seconds (default 1) to the tracked position, because the loco keeps braking after the stop is confirmed.
 
 Together these keep a quick start/stop near a reference point at the same position it started from. Tune both to your loco if the bar consistently leads or lags the physical position.

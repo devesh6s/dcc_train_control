@@ -198,12 +198,6 @@ const SETTLE_S = process.env.DCS52_SETTLE_S ? Number(process.env.DCS52_SETTLE_S)
 // of phantom distance (the home mark would drift on every nudge).
 const START_DELAY_S = process.env.DCS52_START_DELAY_S ? Number(process.env.DCS52_START_DELAY_S) : 3;
 
-// FWD_START_DELAY_S: forward motion gets a longer warm-up skip than reverse.
-// Measured: forward from home overshoots the end by 1-2 s while returning to
-// home lands on target — the decoder takes ~2 s longer to reach full speed
-// in the forward direction. Default: START_DELAY_S + 2.
-const FWD_START_DELAY_S = process.env.DCS52_FWD_START_DELAY_S ? Number(process.env.DCS52_FWD_START_DELAY_S) : START_DELAY_S + 2;
-
 // STOP_ROLL_S: after the bus confirms a stop command the loco still rolls
 // (braking at crawl). Added to the tracked position on every stop from
 // motion, so the recorded position matches where the loco actually settles.
@@ -226,12 +220,10 @@ setInterval(async () => {
   const moving = locoMoving();
   if (moving) {
     if (motionSince === null) motionSince = now;
-    // warm-up: the first seconds of an episode are decoder ramp (the loco
-    // barely moves) — not counted, so short start/stop cycles near a
-    // reference point don't book phantom distance. Forward ramps up slower
-    // than reverse, so it skips FWD_START_DELAY_S instead of START_DELAY_S
-    const warmup = state.direction === 'forward' ? FWD_START_DELAY_S : START_DELAY_S;
-    if (now - motionSince >= warmup * 1000) {
+    // warm-up: the first START_DELAY_S of an episode are decoder ramp (the
+    // loco barely moves) — not counted, so short start/stop cycles near a
+    // reference point don't book phantom distance
+    if (now - motionSince >= START_DELAY_S * 1000) {
       track.netSeconds += state.direction === 'forward' ? dt : -dt;
       if (state.direction === 'forward') track.furthest = Math.max(track.furthest, track.netSeconds);
     }
