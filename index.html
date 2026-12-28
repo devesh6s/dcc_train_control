@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DCS52 Throttle — Loco 3</title>
+<style>
+  :root {
+    --bg: #0f1419;
+    --card: #1a222c;
+    --card2: #212b38;
+    --text: #dce4ec;
+    --dim: #8494a6;
+    --accent: #4fc3f7;
+    --ok: #66bb6a;
+    --warn: #ffa726;
+    --bad: #ef5350;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    display: flex; justify-content: center; padding: 24px 12px;
+  }
+  .panel {
+    width: 100%; max-width: 620px; background: var(--card);
+    border-radius: 16px; padding: 22px 24px;
+    box-shadow: 0 8px 30px rgba(0,0,0,.45);
+  }
+  h1 { font-size: 18px; margin: 0 0 2px; letter-spacing: .4px; }
+  h2 { font-size: 13px; color: var(--dim); margin: 18px 0 8px; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; }
+  .sub { color: var(--dim); font-size: 12.5px; margin-bottom: 18px; }
+  .sub b { color: var(--text); }
+
+  .pct {
+    text-align: center; font-size: 56px; font-weight: 700; line-height: 1;
+    margin: 6px 0 2px; font-variant-numeric: tabular-nums;
+  }
+  .pct small { font-size: 22px; color: var(--dim); font-weight: 400; }
+  .loconet { text-align: center; color: var(--dim); font-size: 12px; margin-bottom: 10px; }
+
+  input[type=range] {
+    width: 100%; height: 34px; appearance: none; background: transparent; cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-runnable-track {
+    height: 10px; border-radius: 5px;
+    background: linear-gradient(90deg, var(--accent) var(--fill,0%), var(--card2) var(--fill,0%));
+  }
+  input[type=range]::-webkit-slider-thumb {
+    appearance: none; width: 28px; height: 28px; border-radius: 50%;
+    background: #fff; margin-top: -9px; box-shadow: 0 2px 8px rgba(0,0,0,.5);
+  }
+  input[type=range]::-moz-range-track { height: 10px; border-radius: 5px; background: var(--card2); }
+  input[type=range]::-moz-range-progress { height: 10px; border-radius: 5px; background: var(--accent); }
+  input[type=range]::-moz-range-thumb {
+    width: 28px; height: 28px; border-radius: 50%; background: #fff; border: none;
+    box-shadow: 0 2px 8px rgba(0,0,0,.5);
+  }
+
+  .row { display: flex; gap: 10px; margin-top: 14px; }
+  button {
+    flex: 1; padding: 12px 8px; font-size: 14.5px; font-weight: 600;
+    border: 1px solid #33404f; border-radius: 10px; background: var(--card2);
+    color: var(--text); cursor: pointer; transition: all .15s; user-select: none;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #0b1116; border-color: var(--accent); }
+  button.stop { background: #27313d; }
+  button.estop { background: #3a1416; border-color: #7a2a2e; color: #ffb3b5; }
+  button.estop:hover { background: #55201f; border-color: var(--bad); }
+  button.power.on { background: rgba(102,187,106,.18); border-color: var(--ok); color: var(--ok); }
+  button.power.off { background: rgba(239,83,80,.12); border-color: #7a2a2e; color: #ffb3b5; }
+  button:disabled { opacity: .55; cursor: wait; }
+
+  .jbar {
+    position: relative; height: 14px; margin-top: 4px;
+    cursor: crosshair; touch-action: none;
+  }
+  .jbar-track {
+    position: absolute; inset: 0;
+    background: var(--card2); border-radius: 8px; overflow: hidden;
+    border: 1px solid #33404f;
+  }
+  .jbar-fill {
+    position: absolute; inset: 0 auto 0 0; width: 0%;
+    background: linear-gradient(90deg, var(--accent), #7fd8ff);
+    transition: width .5s linear;
+  }
+  .jbar-dot {
+    position: absolute; top: 50%; left: 0%;
+    width: 16px; height: 16px; border-radius: 50%;
+    background: var(--ok); border: 2px solid #0b1116;
+    transform: translate(-50%, -50%);
+    cursor: grab; z-index: 2;
+    transition: left .5s linear;
+    box-shadow: 0 1px 4px rgba(0,0,0,.5);
+  }
+  .jbar-dot:hover { box-shadow: 0 0 10px 2px rgba(102,187,106,.55); }
+  .jbar-dot.dragging {
+    cursor: grabbing; transition: none;
+    box-shadow: 0 0 12px 3px rgba(102,187,106,.7);
+  }
+  .jbar-labels {
+    display: flex; justify-content: space-between; align-items: center;
+    color: var(--dim); font-size: 11px; margin-top: 5px;
+  }
+  .jbar-labels .mid { color: var(--text); font-weight: 600; font-size: 12px; }
+  .journey {
+    width: 100%; margin-top: 10px; padding: 13px 10px; font-size: 15px;
+    border-radius: 10px; background: var(--card2); color: var(--text);
+    border: 1px solid #33404f; cursor: pointer; transition: all .15s;
+  }
+  .journey:hover { border-color: var(--accent); }
+  .journey.active { background: var(--accent); color: #0b1116; border-color: var(--accent); }
+
+  .fgrid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+    gap: 6px; margin-top: 10px;
+  }
+  .fbtn {
+    flex: none; padding: 7px 5px 6px; font-size: 12px; border-radius: 8px;
+    display: flex; flex-direction: column; align-items: center; gap: 1px;
+  }
+  .fbtn .fn { font-weight: 700; font-size: 12.5px; }
+  .fbtn .lbl {
+    color: var(--dim); font-size: 10px; font-weight: 500;
+    line-height: 1.25; text-align: center;
+  }
+  .fbtn.active { background: var(--accent); border-color: var(--accent); color: #0b1116; }
+  .fbtn.active .lbl { color: #0b1116; }
+  .fbtn.na { opacity: .38; cursor: not-allowed; border-style: dashed; }
+  .fbtn.na:hover { border-color: #33404f; }
+  .fbtn.pressed { background: var(--warn); border-color: var(--warn); color: #1a1206; }
+  .fbtn.pressed .lbl { color: #1a1206; }
+  .fnote { color: var(--dim); font-size: 11.5px; margin-top: 8px; line-height: 1.4; }
+
+  .status {
+    margin-top: 16px; padding: 10px 12px; border-radius: 8px;
+    background: var(--card2); font-size: 13px; display: flex;
+    justify-content: space-between; gap: 10px; align-items: center; min-height: 40px;
+  }
+  .status .msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .status .res { font-weight: 700; font-size: 12px; padding: 3px 9px; border-radius: 20px; }
+  .res.ok { background: rgba(102,187,106,.15); color: var(--ok); }
+  .res.bad { background: rgba(239,83,80,.15); color: var(--bad); }
+  .res.busy { background: rgba(255,167,38,.15); color: var(--warn); }
+
+  .log {
+    margin-top: 14px; max-height: 150px; overflow-y: auto;
+    background: #141b23; border-radius: 8px; padding: 8px 10px;
+    font-family: Consolas, "Cascadia Mono", monospace; font-size: 11.5px; color: var(--dim);
+  }
+  .log div { padding: 2px 0; white-space: pre-wrap; }
+  .log .ok { color: var(--ok); }
+  .log .bad { color: var(--bad); }
+  .hint { color: var(--dim); font-size: 11.5px; margin-top: 12px; line-height: 1.5; }
+  .hint code { background: var(--card2); padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="panel">
+  <h1>DCS52 Zephyr Express — Loco 3</h1>
+  <div class="sub">BLI sound decoder &nbsp;·&nbsp; LocoNet slot <b id="slot">3</b> &nbsp;·&nbsp; band <b id="band">16 = 1% … 24 = 100%</b></div>
+
+  <div class="pct"><span id="pct">0</span><small>%</small></div>
+  <div class="loconet" id="loconet">speed 0 (stop)</div>
+
+  <h2>Journey</h2>
+  <div class="jbar" id="jbar">
+    <div class="jbar-track"><div class="jbar-fill" id="jbarFill"></div></div>
+    <div class="jbar-dot" id="jbarDot" title="drag to a position — the loco drives there and stops"></div>
+  </div>
+  <div class="jbar-labels"><span>start</span><span id="jbarPct" class="mid">at start position</span><span>end of track</span></div>
+  <button id="journeyBtn" class="journey">▶ Calibrate boundaries — home set here, run to end</button>
+
+  <input type="range" id="slider" min="0" max="100" value="0" step="1">
+
+  <div class="row">
+    <button id="fwd">➡ Forward</button>
+    <button id="rev">⬅ Reverse</button>
+  </div>
+
+  <div class="row">
+    <button id="stopBtn" class="stop">■ STOP</button>
+    <button id="estopBtn" class="estop">⛔ EMERGENCY STOP</button>
+    <button id="powerBtn" class="power off">⚡ Track Power</button>
+  </div>
+
+  <h2>Functions</h2>
+  <div class="fgrid" id="fgrid"></div>
+  <div class="fnote">
+    F0–F8 are sent over LocoNet (F0–F4 via the slot command, F5–F8 via the sound command). F2 (horn) and F3 (coupler) are momentary — they flash and never stay lit, because the decoder does not hold those states.
+    F9–F28 are not reachable through the DCS52's USB port (verified: it ignores the DCC immediate-packet frames that would carry them) — control them on the DCS52's local keypad.
+    The DCS52 does not report function state back over USB, so lit buttons track the last command sent.
+    With track power OFF, any action (throttle, direction, function) automatically re-enables power first — the log will show "auto power ON".
+    The headlight turns on automatically whenever the loco is set in motion and stays on when it stops — only the F0 button (explicit off) switches it off.
+    Pressing Forward/Reverse also starts the loco at 3% (crawl) — if it's running, it eases down first, then changes direction.
+    "Calibrate boundaries" does everything in one: it marks home at the loco's current position and rolls forward at 3%; the position clock runs automatically while it's commanded moving and freezes the moment it's commanded stopped — no timing buttons.
+    Press the same button again when the loco is stopped at the end of the track: that spot becomes 100%, and from then on every position and stop is reported as a % of that one journey.
+    Drag the green marker on the bar to any position — the loco drives there automatically at 3% and stops on arrival (a few percent of precision, no motion sensor).
+    The progress bar always shows where the loco is on the track (start = 0%, end = 100%) and remembers the last position while it's stopped.
+    Auto-stop guards: running reverse, the loco stops by itself at the start position; once the end of the track is marked, running forward stops it at 100%.
+    Stops are commanded ~1.5 s early to account for the roll-out (bus latency + braking after the stop command), so the loco settles right on the target — tune with DCS52_SETTLE_S on the server if it consistently overshoots or comes up short.
+    Cutting track power (manually or automatically) resets the decoder to defaults, so the function/direction buttons reset too — the next movement re-arms the headlight.
+    If no command is sent for 2 minutes while the loco is stopped, track power switches off automatically ("auto power OFF" in the log).
+  </div>
+
+  <div class="status">
+    <span class="msg" id="statusMsg">connected…</span>
+    <span class="res busy" id="statusRes">–</span>
+  </div>
+
+  <div class="log" id="log"></div>
+
+  <div class="hint">
+    REST API: <code>POST /api/command</code> with
+    <code>{"type":"throttle","percent":50}</code>,
+    <code>{"type":"direction","direction":"reverse"|"forward"}</code>,
+    <code>{"type":"function","fn":2,"on":true,"durationMs":2000}</code> (F2/F3 momentary; long horn = bigger duration),
+    <code>{"type":"power","on":true|false}</code>,
+    <code>{"type":"stop"}</code>, <code>{"type":"estop"}</code> —
+    state via <code>GET /api/state</code>.
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const slider = $('slider'), pctEl = $('pct'), loconetEl = $('loconet');
+let busy = false;
+let debounceTimer = null;
+let cal = { minPct: 1, minSpd: 16, maxPct: 100, maxSpd: 24 };
+let fnStates = [false, false, false, false, false, false, false, false, false];
+let powerState = 'off';
+// per-manual behavior: F2 horn and F3 coupler are momentary (decoder holds nothing)
+const FN_BEHAVIOR = ['toggle', 'toggle', 'momentary', 'momentary', 'toggle', 'toggle', 'toggle', 'toggle', 'toggle'];
+
+// label (per DCS52 operator's manual function table) + description
+const FNS = [
+  ['Front/Rear Headlight',    'Turns directional front and rear headlights on or off.'],
+  ['Diesel Bell',             'Toggles the bell on or off.'],
+  ['Diesel Horn',             'Plays the primary horn (momentary; short press = short blast, hold = long blast).'],
+  ['Coupler/Slack Brake',     'Plays coupler slack sound when stopped, or coupling clank when moving.'],
+  ['Compressor/Dynamic Brake','Air compressor sound when stopped; dynamic brake fans when moving.'],
+  ['RPM Up',                  'Manually notches the prime mover engine sound up.'],
+  ['RPM Down',                'Manually notches the prime mover engine sound down.'],
+  ['Ditch Light/Mars Light',  'Toggles ditch light, Mars light, or smoke unit on/off (if equipped).'],
+  ['Volume/Mute',             'Mutes or unmutes all locomotive sounds.'],
+  ['Startup/Shutdown',        'Plays the full diesel engine startup or shutdown sequence.'],
+  ['Radiator/Cooling Fan',    'Toggles radiator cooling fan sound.'],
+  ['Air Fillin/Air Release',  'Plays air reservoir filling or air release sounds.'],
+  ['Brake Set/Release',       'Plays brake set sound when stopped, or brake release when moving.'],
+  ['Grade Crossing Horn',     'Plays a standard automatic grade crossing horn sequence.'],
+  ['Passenger Announcements', 'Plays station/passenger depot announcements.'],
+  ['Passenger Station Sounds','Plays passenger station sounds.'],
+  ['Radio Chatter',           'Plays general railroad radio dispatcher chatter.'],
+  ['Track Sounds',            'Toggles rail joint clickety-clack track sounds.'],
+  ['Farm Background Sounds',  'Plays rural/farm setting background sounds.'],
+  ['City Background Sounds',  'Plays urban/city background sounds.'],
+  ['Industrial Sounds',       'Plays industrial plant background sounds.'],
+  ['Lumber Sounds',           'Plays lumber mill/logging background sounds.'],
+  ['Long Horn',               'Plays a pre-recorded long horn blast.'],
+  ['Auxiliary Light Control', 'Controls secondary/cab lighting (varies by specific diesel model).'],
+  ['Secondary Horn',          'Switches the F2 horn to the secondary horn.'],
+  ['Record Macro',            'Records a custom function/movement macro.'],
+  ['Play Macro',              'Plays back the macro recorded with F25.'],
+  ['Record Stop/Start',       'Starts or stops macro recording.'],
+  ['Brake Squeal',            'Manually triggers brake shoe squeal sound.']
+];
+
+function buildFGrid() {
+  const g = $('fgrid');
+  for (let i = 0; i < FNS.length; i++) {
+    const b = document.createElement('button');
+    b.className = 'fbtn' + (i > 8 ? ' na' : '');
+    b.id = 'fn' + i;
+    b.title = `F${i}: ${FNS[i][1]}${i > 8 ? ' — not available over USB (DCS52 keypad only)' : ''}`;
+    b.innerHTML = `<span class="fn">F${i}</span><span class="lbl">${FNS[i][0]}</span>`;
+    if (i <= 8) {
+      if (FN_BEHAVIOR[i] === 'momentary') {
+        // momentary: flash, send an on->off burst, never show as active
+        b.onclick = () => {
+          b.classList.add('pressed');
+          setTimeout(() => b.classList.remove('pressed'), 700);
+          send({ type: 'function', fn: i, on: true, durationMs: 600 });
+        };
+      } else {
+        b.onclick = () => send({ type: 'function', fn: i, on: !fnStates[i] });
+      }
+    }
+    g.appendChild(b);
+  }
+}
+
+function pctToSpeed(p) {
+  if (p <= 0) return 0;
+  const t = (p - cal.minPct) / (cal.maxPct - cal.minPct);
+  return cal.minSpd + Math.round((cal.maxSpd - cal.minSpd) * Math.max(0, Math.min(1, t)));
+}
+
+function paintSlider(p) {
+  slider.value = p;
+  pctEl.textContent = p;
+  slider.style.setProperty('--fill', p + '%');
+  loconetEl.textContent = p <= 0 ? 'speed 0 (stop)' : `speed ${pctToSpeed(p)} on the bus`;
+}
+
+// boundary locks, kept across busy cycles so the right buttons stay grey
+let posLocks = { fwd: false, rev: false, journey: false };
+function setBusy(b) {
+  busy = b;
+  for (const id of ['slider', 'stopBtn', 'estopBtn', 'powerBtn']) $(id).disabled = b;
+  $('fwd').disabled = b || posLocks.fwd;
+  $('rev').disabled = b || posLocks.rev;
+  $('journeyBtn').disabled = b || posLocks.journey;
+  for (let i = 0; i < 9; i++) $('fn' + i).disabled = b;
+}
+
+function logLine(text, cls) {
+  const el = $('log');
+  const d = document.createElement('div');
+  if (cls) d.className = cls;
+  d.textContent = `[${new Date().toLocaleTimeString()}] ${text}`;
+  el.prepend(d);
+  while (el.children.length > 60) el.lastChild.remove();
+}
+
+async function send(cmd) {
+  if (busy) return;
+  setBusy(true);
+  setStatus('sending…', 'busy');
+  try {
+    const r = await fetch('/api/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cmd)
+    });
+    const j = await r.json();
+    if (j.ok) {
+      setStatus(`${cmd.type}${j.note ? ' → ' + j.note : ''} — on the bus`, 'ok');
+      if (cmd.type === 'journey') journeyActive = cmd.action === 'start';
+      const extra = cmd.type === 'function' ? ` F${cmd.fn} ${cmd.on ? 'on' : 'off'}` :
+                    cmd.type === 'direction' ? ` ${cmd.direction}` :
+                    cmd.type === 'power' ? ` ${cmd.on ? 'ON' : 'OFF'}` :
+                    cmd.type === 'journey' ? ` ${cmd.action}` : '';
+      logLine(`${cmd.type}${extra} → OK ${j.note || ''}  [${j.tx || ''}]`, 'ok');
+    } else {
+      setStatus(`${j.result} — ${j.error || 'command failed'}`, 'bad');
+      logLine(`${cmd.type} → ${j.result} ${j.error || ''}`, 'bad');
+    }
+  } catch (e) {
+    setStatus(`error — ${e}`, 'bad');
+    logLine(`request failed: ${e}`, 'bad');
+  } finally {
+    setBusy(false);
+  }
+}
+
+function setStatus(msg, cls) {
+  $('statusMsg').textContent = msg;
+  const r = $('statusRes');
+  r.textContent = cls === 'ok' ? 'OK' : cls === 'bad' ? 'FAIL' : 'BUSY';
+  r.className = 'res ' + cls;
+}
+
+slider.addEventListener('input', () => {
+  paintSlider(Number(slider.value));
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => send({ type: 'throttle', percent: Number(slider.value) }), 350);
+});
+slider.addEventListener('change', () => {
+  clearTimeout(debounceTimer);
+  send({ type: 'throttle', percent: Number(slider.value) });
+});
+$('fwd').onclick = () => send({ type: 'direction', direction: 'forward' });
+$('rev').onclick = () => send({ type: 'direction', direction: 'reverse' });
+$('stopBtn').onclick = () => send({ type: 'stop' });
+$('estopBtn').onclick = () => { if (confirm('EMERGENCY STOP loco 3?')) send({ type: 'estop' }); };
+$('powerBtn').onclick = () => send({ type: 'power', on: powerState !== 'on' });
+let journeyActive = false;
+let dotDragging = false;
+let lastPosPct = null;
+$('journeyBtn').onclick = () => {
+  if (journeyActive) {
+    if (confirm('Stop the run? The loco halts and its position becomes the END of the track (100%).')) send({ type: 'journey', action: 'stop' });
+  } else {
+    if (confirm('Calibrate boundaries? Home is set at the loco\'s current position and it rolls forward at 3%. Stop it when you reach the end of the track — that spot becomes 100%.')) send({ type: 'journey', action: 'start' });
+  }
+};
+
+// green marker: drag it to a position on the bar — the loco drives there
+// automatically at 3% and stops on arrival
+(function () {
+  const bar = $('jbar'), dot = $('jbarDot');
+  const pctFromEvent = (e) => {
+    const r = bar.getBoundingClientRect();
+    return Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
+  };
+  bar.addEventListener('pointerdown', (e) => {
+    if (busy) return;
+    dotDragging = true;
+    dot.classList.add('dragging');
+    bar.setPointerCapture(e.pointerId);
+    const p = pctFromEvent(e);
+    dot.style.left = p + '%';
+    $('jbarPct').textContent = `→ ${p.toFixed(1)}% of track`;
+  });
+  bar.addEventListener('pointermove', (e) => {
+    if (!dotDragging) return;
+    const p = pctFromEvent(e);
+    dot.style.left = p + '%';
+    $('jbarPct').textContent = `→ ${p.toFixed(1)}% of track`;
+  });
+  const finish = (e) => {
+    if (!dotDragging) return;
+    dotDragging = false;
+    dot.classList.remove('dragging');
+    const p = pctFromEvent(e);
+    $('jbarPct').textContent = `→ ${p.toFixed(1)}% of track`;
+    if (lastPosPct != null && Math.abs(p - lastPosPct) < 0.5) return; // no real move — next poll repaints
+    send({ type: 'driveTo', pct: p });
+  };
+  bar.addEventListener('pointerup', finish);
+  bar.addEventListener('pointercancel', finish);
+})();
+
+function paintPower() {
+  const b = $('powerBtn');
+  b.classList.toggle('on', powerState === 'on');
+  b.classList.toggle('off', powerState !== 'on');
+  b.textContent = powerState === 'on' ? '⚡ Track Power: ON' : '⚡ Track Power: OFF';
+}
+
+function applyState(s) {
+  if (s.cal) cal = s.cal;
+  if (s.slot != null) $('slot').textContent = s.slot;
+  $('band').textContent = `${cal.minSpd} = ${cal.minPct}% … ${cal.maxSpd} = ${cal.maxPct}%`;
+  if (!busy) paintSlider(s.percent);
+  $('fwd').classList.toggle('active', s.direction === 'forward');
+  $('rev').classList.toggle('active', s.direction === 'reverse');
+  if (Array.isArray(s.fns)) fnStates = s.fns;
+  for (let i = 0; i < 9; i++) $('fn' + i).classList.toggle('active', fnStates[i]);
+  if (typeof s.power === 'string') { powerState = s.power; paintPower(); }
+  if (s.position) {
+    const pos = s.position;
+    journeyActive = pos.journeyActive;
+    let fill, label;
+    if (pos.pctOfJourney != null) {
+      fill = Math.max(0, Math.min(100, pos.pctOfJourney));
+      label = `${pos.pctOfJourney.toFixed(1)}% of track` + (pos.pctOfJourney < 0 ? ' (behind start)' : '');
+    } else {
+      fill = pos.furthest > 0.5 ? Math.max(0, Math.min(100, (pos.netSeconds / pos.furthest) * 100)) : 0;
+      label = Math.abs(pos.netSeconds) < 0.5
+        ? 'at start position'
+        : `${pos.netSeconds >= 0 ? '+' : '-'}${Math.abs(pos.netSeconds).toFixed(1)} s from start`;
+    }
+    $('jbarFill').style.width = fill + '%';
+    lastPosPct = fill;
+    if (!dotDragging) $('jbarDot').style.left = fill + '%';
+    $('jbarPct').textContent = pos.driveTo != null ? `→ driving to ${pos.driveTo.toFixed(1)}% of track…` : label;
+    const jb = $('journeyBtn');
+    if (journeyActive) {
+      jb.textContent = '■ Stop — this position becomes END (100%)';
+      jb.classList.add('active');
+    } else {
+      jb.textContent = pos.journeySet ? '▶ Calibrate boundaries (re-set home here)' : '▶ Calibrate boundaries — home set here, run to end';
+      jb.classList.remove('active');
+    }
+    // boundary locks: at the end -> no forward (a journey starts forward); at home -> no reverse
+    const atHome = pos.pctOfJourney != null ? pos.pctOfJourney <= 0 : pos.netSeconds <= 0;
+    const atEnd = pos.pctOfJourney != null ? pos.pctOfJourney >= 100 : false;
+    posLocks = { fwd: atEnd, rev: atHome, journey: atEnd };
+    if (!busy) {
+      $('fwd').disabled = atEnd;
+      $('rev').disabled = atHome;
+      $('journeyBtn').disabled = atEnd;
+    }
+    $('fwd').title = atEnd ? 'disabled — loco is at the end of the track' : 'run forward (starts at 3%)';
+    $('rev').title = atHome ? 'disabled — loco is at the start position' : 'run reverse (starts at 3%)';
+    $('journeyBtn').title = atEnd ? 'disabled — loco is at the end of the track' : '';
+  }
+  // sync log with server events (best effort, dedupe)
+  if (s.events && s.events.length) {
+    const seen = new Set(Array.from($('log').children).map(d => d.textContent));
+    for (const e of s.events) {
+      const t = `[${new Date(e.time).toLocaleTimeString()}] ${e.command} → ${e.result}`;
+      if (!seen.has(t)) {
+        const d = document.createElement('div');
+        d.className = e.result === 'OK' ? 'ok' : 'bad';
+        d.textContent = t;
+        $('log').appendChild(d);
+        while ($('log').children.length > 60) $('log').firstChild.remove();
+      }
+    }
+  }
+}
+
+async function poll() {
+  try {
+    const s = await fetch('/api/state').then(r => r.json());
+    applyState(s);
+  } catch (e) {
+    setStatus('server unreachable — is it running?', 'bad');
+  }
+}
+buildFGrid();
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>
