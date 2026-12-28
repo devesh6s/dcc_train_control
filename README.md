@@ -20,7 +20,8 @@ Requirements: Node.js 18+, DCS52 on a serial port (default `COM3`), loco on Loco
 |---|---|---|
 | `DCS52_WEB_PORT` | `8520` | web/API port |
 | `DCS52_COM` | `COM3` | DCS52 USB serial port |
-| `DCS52_SETTLE_S` | `1.5` | auto-stop settle lead, in running-seconds (see *Auto-stops*) |
+| `DCS52_SETTLE_S` | `1.5` | auto-stop settle lead for **reverse** stops, in running-seconds (see *Auto-stops*) |
+| `DCS52_FWD_SETTLE_S` | `3.5` | auto-stop settle lead for **forward** stops (default `SETTLE_S + 2`) |
 | `DCS52_START_DELAY_S` | `3` | motion warm-up skip, in seconds (see *Motion model*) |
 | `DCS52_STOP_ROLL_S` | `1` | braking roll-out added on every stop, in seconds |
 | `DCS52_IDLE_MS` | `120000` | idle auto power-off delay (ms) |
@@ -58,7 +59,11 @@ Together these keep a quick start/stop near a reference point at the same positi
 - Drag the green marker on the journey bar to any position → the loco **drives there automatically at 3% and stops on arrival**.
 
 ### Auto-stops (with settle lead)
-Stops are **commanded `DCS52_SETTLE_S` running-seconds (default 1.5 s) before the target** — the loco keeps rolling after a stop command (bus latency + braking at crawl) — and the tracked position is re-anchored to the target, so the loco settles **on** the target instead of a little past it. If your layout consistently overshoots or comes up short, tune `DCS52_SETTLE_S`.
+Stops are **commanded a number of running-seconds *before* the target** — the loco keeps rolling after a stop command (bus latency + braking at crawl) — and the tracked position is re-anchored to the target, so the loco settles **on** the target instead of a little past it. The lead is direction-dependent because the roll-out is only visible/annoying when it overshoots a hard boundary:
+- **Reverse stops** (returning to home) use `DCS52_SETTLE_S` (default 1.5 s). Stopping a touch short of home is invisible, so the base lead is fine.
+- **Forward stops** (end of track, and forward marker targets) use `DCS52_FWD_SETTLE_S` (default `SETTLE_S + 2` = 3.5 s). With only the 1.5 s lead the loco landed 1–2 s *past* the end, so forward issues its stop earlier to absorb the roll-out.
+
+If your layout still overshoots or comes up short, tune the matching variable (`DCS52_FWD_SETTLE_S` for forward, `DCS52_SETTLE_S` for reverse).
 
 Guards that trigger this:
 - running **reverse** → auto-stop at home

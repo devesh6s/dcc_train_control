@@ -192,6 +192,14 @@ loadTrackState();
 // consistently overshoots/undershoots.
 const SETTLE_S = process.env.DCS52_SETTLE_S ? Number(process.env.DCS52_SETTLE_S) : 1.5;
 
+// FWD_SETTLE_S: forward stops need a bigger lead than reverse. The stop
+// command takes ~1 s (bridge latency) + ~1-2 s (braking at crawl) to actually
+// halt the loco, so with only the base SETTLE_S lead a forward stop lands
+// 1-2 s PAST the target. Measured on this loco: forward overshoots the end
+// by 1-2 s while reverse-to-home lands fine, so forward uses an extra ~2 s
+// of lead (issue the stop earlier). Reverse keeps the base SETTLE_S.
+const FWD_SETTLE_S = process.env.DCS52_FWD_SETTLE_S ? Number(process.env.DCS52_FWD_SETTLE_S) : SETTLE_S + 2;
+
 // START_DELAY_S: the first seconds of a commanded motion episode are decoder
 // warm-up (speaker spin-up + motor ramp) — the loco barely moves. The clock
 // skips them, otherwise every start/stop near a reference point books ~2 s
@@ -253,9 +261,11 @@ setInterval(async () => {
   // stop lead: fire the stop command SETTLE_S before the boundary/target,
   // because the loco keeps rolling (bus latency + braking) after the command
   const atHome = state.direction === 'reverse' && n <= SETTLE_S;
-  const atEnd = track.journeySeconds > 0 && state.direction === 'forward' && n >= track.journeySeconds - SETTLE_S;
+  // forward stops use the bigger FWD_SETTLE_S lead (see constant); reverse
+  // stops keep the base SETTLE_S
+  const atEnd = track.journeySeconds > 0 && state.direction === 'forward' && n >= track.journeySeconds - FWD_SETTLE_S;
   const drive = track.driveTo;
-  const arrived = drive && (drive.d === 'forward' ? n >= drive.target - SETTLE_S : n <= drive.target + SETTLE_S);
+  const arrived = drive && (drive.d === 'forward' ? n >= drive.target - FWD_SETTLE_S : n <= drive.target + SETTLE_S);
   if (!atHome && !atEnd && !arrived) return;
   // where the loco physically settles once the roll-out is done
   let settleTo = drive ? drive.target : null;
