@@ -153,6 +153,7 @@
   .log div { padding: 2px 0; white-space: pre-wrap; }
   .log .ok { color: var(--ok); }
   .log .bad { color: var(--bad); }
+  .log .info { color: #8a97a8; font-size: 12px; }
   .hint { color: var(--dim); font-size: 11.5px; margin-top: 12px; line-height: 1.5; }
   .hint code { background: var(--card2); padding: 1px 5px; border-radius: 4px; }
 </style>
@@ -201,6 +202,8 @@
     The progress bar always shows where the loco is on the track (start = 0%, end = 100%) and remembers the last position while it's stopped.
     Auto-stop guards: running reverse, the loco stops by itself at the start position; once the end of the track is marked, running forward stops it at 100%.
     Stops are commanded ~1.5 s early to account for the roll-out (bus latency + braking after the stop command), so the loco settles right on the target — tune with DCS52_SETTLE_S on the server if it consistently overshoots or comes up short.
+    The position clock skips the first ~3 s of every start (decoder warm-up — the loco is still ramping) and adds ~1 s of braking roll-out at every stop, so quick start/stop cycles no longer drift the home position (tune with DCS52_START_DELAY_S / DCS52_STOP_ROLL_S).
+    Commands are queued on the server instead of being rejected BUSY: rapid taps and slider drags execute in order, a newer slider value supersedes an older queued one, and Emergency Stop flushes the queue. “N queued” appears under the throttle while commands wait.
     Cutting track power (manually or automatically) resets the decoder to defaults, so the function/direction buttons reset too — the next movement re-arms the headlight.
     If no command is sent for 2 minutes while the loco is stopped, track power switches off automatically ("auto power OFF" in the log).
   </div>
@@ -226,7 +229,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const slider = $('slider'), pctEl = $('pct'), loconetEl = $('loconet');
-let busy = false;
+let sliderHeld = false;
 let debounceTimer = null;
 let cal = { minPct: 1, minSpd: 16, maxPct: 100, maxSpd: 24 };
 let fnStates = [false, false, false, false, false, false, false, false, false];
@@ -304,15 +307,14 @@ function paintSlider(p) {
   loconetEl.textContent = p <= 0 ? 'speed 0 (stop)' : `speed ${pctToSpeed(p)} on the bus`;
 }
 
-// boundary locks, kept across busy cycles so the right buttons stay grey
+// boundary locks (physical, not bus-related): at home no reverse, at the end
+// no forward. Everything else stays live — the server queues commands
+// instead of refusing them, so there is nothing to lock out locally.
 let posLocks = { fwd: false, rev: false, journey: false };
-function setBusy(b) {
-  busy = b;
-  for (const id of ['slider', 'stopBtn', 'estopBtn', 'powerBtn']) $(id).disabled = b;
-  $('fwd').disabled = b || posLocks.fwd;
-  $('rev').disabled = b || posLocks.rev;
-  $('journeyBtn').disabled = b || posLocks.journey;
-  for (let i = 0; i < 9; i++) $('fn' + i).disabled = b;
+function applyPosLocks() {
+  $('fwd').disabled = posLocks.fwd;
+  $('rev').disabled = posLocks.rev;
+  $('journeyBtn').disabled = posLocks.journey;
 }
 
 function logLine(text, cls) {
@@ -324,10 +326,10 @@ function logLine(text, cls) {
   while (el.children.length > 60) el.lastChild.remove();
 }
 
+// non-blocking: commands are fired immediately and the server queues them;
+// the UI never locks while the bus is busy
 async function send(cmd) {
-  if (busy) return;
-  setBusy(true);
-  setStatus('sending…', 'busy');
+  setStatus(`sending ${cmd.type}…`, 'busy');
   try {
     const r = await fetch('/api/command', {
       method: 'POST',
@@ -343,15 +345,20 @@ async function send(cmd) {
                     cmd.type === 'power' ? ` ${cmd.on ? 'ON' : 'OFF'}` :
                     cmd.type === 'journey' ? ` ${cmd.action}` : '';
       logLine(`${cmd.type}${extra} → OK ${j.note || ''}  [${j.tx || ''}]`, 'ok');
+    } else if (j.result === 'SUPERSEDED' || j.result === 'DROPPED') {
+      // replaced by a newer command — the final command's result is what counts
+      logLine(`${cmd.type} → ${j.result.toLowerCase()} (${j.error})`, 'info');
     } else {
       setStatus(`${j.result} — ${j.error || 'command failed'}`, 'bad');
       logLine(`${cmd.type} → ${j.result} ${j.error || ''}`, 'bad');
+      // queue full: chase the slider value again in a moment
+      if (j.result === 'BUSY' && cmd.type === 'throttle') {
+        setTimeout(() => send({ type: 'throttle', percent: Number(slider.value) }), 1000);
+      }
     }
   } catch (e) {
     setStatus(`error — ${e}`, 'bad');
     logLine(`request failed: ${e}`, 'bad');
-  } finally {
-    setBusy(false);
   }
 }
 
@@ -362,6 +369,8 @@ function setStatus(msg, cls) {
   r.className = 'res ' + cls;
 }
 
+slider.addEventListener('pointerdown', () => { sliderHeld = true; });
+window.addEventListener('pointerup', () => { sliderHeld = false; });
 slider.addEventListener('input', () => {
   paintSlider(Number(slider.value));
   clearTimeout(debounceTimer);
@@ -396,7 +405,6 @@ $('journeyBtn').onclick = () => {
     return Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
   };
   bar.addEventListener('pointerdown', (e) => {
-    if (busy) return;
     dotDragging = true;
     dot.classList.add('dragging');
     bar.setPointerCapture(e.pointerId);
@@ -434,7 +442,8 @@ function applyState(s) {
   if (s.cal) cal = s.cal;
   if (s.slot != null) $('slot').textContent = s.slot;
   $('band').textContent = `${cal.minSpd} = ${cal.minPct}% … ${cal.maxSpd} = ${cal.maxPct}%`;
-  if (!busy) paintSlider(s.percent);
+  if (!sliderHeld) paintSlider(s.percent);
+  if (s.queue > 0) loconetEl.textContent += ` · ${s.queue} queued`;
   $('fwd').classList.toggle('active', s.direction === 'forward');
   $('rev').classList.toggle('active', s.direction === 'reverse');
   if (Array.isArray(s.fns)) fnStates = s.fns;
@@ -469,11 +478,7 @@ function applyState(s) {
     const atHome = pos.pctOfJourney != null ? pos.pctOfJourney <= 0 : pos.netSeconds <= 0;
     const atEnd = pos.pctOfJourney != null ? pos.pctOfJourney >= 100 : false;
     posLocks = { fwd: atEnd, rev: atHome, journey: atEnd };
-    if (!busy) {
-      $('fwd').disabled = atEnd;
-      $('rev').disabled = atHome;
-      $('journeyBtn').disabled = atEnd;
-    }
+    applyPosLocks();
     $('fwd').title = atEnd ? 'disabled — loco is at the end of the track' : 'run forward (starts at 3%)';
     $('rev').title = atHome ? 'disabled — loco is at the start position' : 'run reverse (starts at 3%)';
     $('journeyBtn').title = atEnd ? 'disabled — loco is at the end of the track' : '';
@@ -504,7 +509,7 @@ async function poll() {
 }
 buildFGrid();
 poll();
-setInterval(poll, 2000);
+setInterval(poll, 1000);
 </script>
 </body>
 </html>

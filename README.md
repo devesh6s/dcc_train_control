@@ -21,6 +21,8 @@ Requirements: Node.js 18+, DCS52 on a serial port (default `COM3`), loco on Loco
 | `DCS52_WEB_PORT` | `8520` | web/API port |
 | `DCS52_COM` | `COM3` | DCS52 USB serial port |
 | `DCS52_SETTLE_S` | `1.5` | auto-stop settle lead, in running-seconds (see *Auto-stops*) |
+| `DCS52_START_DELAY_S` | `3` | motion warm-up skip, in seconds (see *Motion model*) |
+| `DCS52_STOP_ROLL_S` | `1` | braking roll-out added on every stop, in seconds |
 | `DCS52_IDLE_MS` | `120000` | idle auto power-off delay (ms) |
 
 ## Operating rules
@@ -34,6 +36,13 @@ The rules the server enforces for the loco — read before driving.
 ### Direction & boundary locks
 - Forward/Reverse each start the loco at 3% with the headlight auto-on.
 - **Reverse is refused at the start position (home); forward is refused at the marked end of the track.** Enforced twice: the buttons grey out in the UI, and the server rejects the command with `BOUNDARY`. Starting a journey that would head off the layout is refused the same way.
+
+### Motion model (why home doesn't drift)
+The position clock models the decoder's real motion profile instead of raw command time:
+- **Warm-up skip** — the first `DCS52_START_DELAY_S` seconds (default 3) of every start are not counted: a sound decoder takes a few seconds to actually get rolling (speaker spin-up + motor ramp), so counting that time booked ~2 s of phantom distance on every start/stop cycle and drifted the home mark.
+- **Roll-out add** — every stop from motion adds `DCS52_STOP_ROLL_S` seconds (default 1) to the tracked position, because the loco keeps braking after the stop is confirmed.
+
+Together these keep a quick start/stop near a reference point at the same position it started from. Tune both to your loco if the bar consistently leads or lags the physical position.
 
 ### Position & track scale
 - Position is tracked in **running-seconds** (a time model — there is no motion sensor, so precision is “a few percent” of the track).
@@ -74,9 +83,10 @@ Auto-on whenever the loco is set in motion; stays on when it stops; only the exp
 
 ### ⚠ Critical caveats
 - **The decoder holds the last speed command.** If the server process dies while the loco is running, the loco *keeps rolling*. Stop it from the DCS52 keypad or with track power, and don't restart the server mid-run.
-- **One command at a time** on the bus; concurrent requests get `400 BUSY`.
+- **One command at a time on the bus** — but commands are **queued**, not rejected: rapid taps and slider drags line up and execute in order. Only a queue full (5 pending) gets `400 BUSY`.
 
 ## Features
+- **Non-blocking command queue** — the API never holds the UI hostage: a FIFO (depth 5) serializes bus commands, a newer throttled value supersedes an older queued one (latest-wins, so a slider drag converges on the final position), and Emergency Stop flushes the queue. The page shows “N queued” while commands wait, and the slider stays live at all times.
 - Single-page control: throttle slider, Forward/Reverse, Stop, Emergency Stop, track power, F0–F8 grid, journey bar with draggable green marker, event log, stop history.
 - Position shown as **% of track** (once calibrated) or **± seconds from start** (before calibration).
 - Live event log — every command with its result and the exact LocoNet frames sent.
@@ -114,7 +124,9 @@ Result semantics:
 - `OK` — written to the port **and echoed on the bus** (accepted by the DCS52)
 - `NOECHO` — written but not echoed (command not implemented, e.g. a function the decoder ignores)
 - `FAIL` — port/bridge error
-- `BUSY` — another command is in flight
+- `BUSY` — the command queue is full (5 pending) — retry in a moment
+- `SUPERSEDED` — a newer throttle command replaced this queued one; it never reached the bus
+- `DROPPED` — queued before an Emergency Stop, which flushed the queue; never reached the bus
 - `BOUNDARY` — rejected by the start/end boundary locks
 
 ## Files

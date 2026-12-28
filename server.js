@@ -192,6 +192,17 @@ loadTrackState();
 // consistently overshoots/undershoots.
 const SETTLE_S = process.env.DCS52_SETTLE_S ? Number(process.env.DCS52_SETTLE_S) : 1.5;
 
+// START_DELAY_S: the first seconds of a commanded motion episode are decoder
+// warm-up (speaker spin-up + motor ramp) — the loco barely moves. The clock
+// skips them, otherwise every start/stop near a reference point books ~2 s
+// of phantom distance (the home mark would drift on every nudge).
+const START_DELAY_S = process.env.DCS52_START_DELAY_S ? Number(process.env.DCS52_START_DELAY_S) : 3;
+
+// STOP_ROLL_S: after the bus confirms a stop command the loco still rolls
+// (braking at crawl). Added to the tracked position on every stop from
+// motion, so the recorded position matches where the loco actually settles.
+const STOP_ROLL_S = process.env.DCS52_STOP_ROLL_S ? Number(process.env.DCS52_STOP_ROLL_S) : 1;
+
 // ---------- accumulator + auto-stop guards (500 ms) ----------
 // The accumulator is bookkeeping only (no bus traffic, no busy lock).
 // Guards: the physical boundaries of the track are the start position and —
@@ -200,6 +211,7 @@ const SETTLE_S = process.env.DCS52_SETTLE_S ? Number(process.env.DCS52_SETTLE_S)
 // SETTLE_S so the post-command roll-out lands the loco on the boundary).
 let lastAccum = Date.now();
 let wasMoving = false;
+let motionSince = null; // ms timestamp when the current commanded-motion episode began
 setInterval(async () => {
   const now = Date.now();
   const dt = (now - lastAccum) / 1000;
@@ -207,9 +219,16 @@ setInterval(async () => {
 
   const moving = locoMoving();
   if (moving) {
-    track.netSeconds += state.direction === 'forward' ? dt : -dt;
-    if (state.direction === 'forward') track.furthest = Math.max(track.furthest, track.netSeconds);
+    if (motionSince === null) motionSince = now;
+    // warm-up: the first START_DELAY_S of an episode are decoder ramp (the
+    // loco barely moves) — not counted, so short start/stop cycles near a
+    // reference point don't book phantom distance
+    if (now - motionSince >= START_DELAY_S * 1000) {
+      track.netSeconds += state.direction === 'forward' ? dt : -dt;
+      if (state.direction === 'forward') track.furthest = Math.max(track.furthest, track.netSeconds);
+    }
   } else if (wasMoving) {
+    motionSince = null;
     // the loco just came to a commanded stop: record the absolute stop position
     track.stops.unshift({
       time: new Date().toISOString(),
@@ -290,10 +309,58 @@ setInterval(async () => {
   }
 }, 10000);
 
+// ---------- command queue (non-blocking API) ----------
+// Commands line up on a FIFO instead of being rejected BUSY: the UI never has
+// to lock out, rapid taps queue and execute in order. Latest-wins for
+// throttle: a newer queued throttle supersedes its older sibling (resolved
+// SUPERSEDED, never sent to the bus), so a slider drag converges on the final
+// value instead of stepping through every intermediate position. Estop
+// flushes the queue — anything queued before an emergency stop is stale.
+const MAX_QUEUE = 5;
+const cmdQueue = [];
+let pumping = false;
+
+function enqueueCommand(body) {
+  if (body && body.type === 'estop') {
+    while (cmdQueue.length) cmdQueue.pop().resolve({ ok: false, result: 'DROPPED', error: 'dropped — emergency stop takes priority' });
+  }
+  if (body && body.type === 'throttle') {
+    for (let i = cmdQueue.length - 1; i >= 0; i--) {
+      if (cmdQueue[i].body.type === 'throttle') {
+        cmdQueue[i].resolve({ ok: false, result: 'SUPERSEDED', error: 'replaced by a newer throttle command' });
+        cmdQueue.splice(i, 1);
+      }
+    }
+  }
+  if (cmdQueue.length >= MAX_QUEUE) {
+    return Promise.resolve({ ok: false, result: 'BUSY', error: 'command queue full — try again in a moment' });
+  }
+  return new Promise(resolve => {
+    cmdQueue.push({ body, resolve });
+    pump();
+  });
+}
+
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  while (cmdQueue.length > 0) {
+    if (busy) { // the auto-stop guard or idle power-off owns the bus
+      await new Promise(r => setTimeout(r, 150));
+      continue;
+    }
+    const entry = cmdQueue.shift();
+    entry.resolve(await handleCommand(entry.body));
+  }
+  pumping = false;
+}
+
 // ---------- command dispatch ----------
 async function handleCommand(body) {
   lastActivity = Date.now();
-  if (busy) return { ok: false, result: 'BUSY', error: 'another command in flight' };
+  // called from the queue, which serializes commands; wait here only for
+  // bus users outside the queue (auto-stop guard, idle power-off)
+  while (busy) await new Promise(r => setTimeout(r, 50));
   busy = true;
   try {
     const type = String(body.type || '');
@@ -311,7 +378,7 @@ async function handleCommand(body) {
         if (!Number.isFinite(p) || p < 0 || p > 100) return { ok: false, result: 'BAD_REQUEST', error: 'percent must be 0..100' };
         if (p === 0) {
           frames = [frameBytes(0xA0, SLOT, 0)];
-          stateUpdates.push(() => { state.percent = 0; state.estop = false; });
+          stateUpdates.push(() => { if (state.percent > 0) track.netSeconds += state.direction === 'forward' ? STOP_ROLL_S : -STOP_ROLL_S; state.percent = 0; state.estop = false; });
           command = locoMoving() ? `throttle 0% (position ${posStr()})` : 'throttle 0%';
         } else {
           wantsMotion = true;
@@ -450,14 +517,14 @@ async function handleCommand(body) {
       case 'stop': {
         frames = [frameBytes(0xA0, SLOT, 0)];
         track.driveTo = null;
-        stateUpdates.push(() => { state.percent = 0; state.estop = false; });
+        stateUpdates.push(() => { if (state.percent > 0) track.netSeconds += state.direction === 'forward' ? STOP_ROLL_S : -STOP_ROLL_S; state.percent = 0; state.estop = false; });
         command = locoMoving() ? `stop (position ${posStr()})` : 'stop';
         break;
       }
       case 'estop': {
         frames = [frameBytes(0xA0, SLOT, 1)];
         track.driveTo = null;
-        stateUpdates.push(() => { state.percent = 0; state.estop = true; });
+        stateUpdates.push(() => { if (state.percent > 0) track.netSeconds += state.direction === 'forward' ? STOP_ROLL_S : -STOP_ROLL_S; state.percent = 0; state.estop = true; });
         command = locoMoving() ? `EMERGENCY STOP (position ${posStr()})` : 'EMERGENCY STOP';
         break;
       }
@@ -483,7 +550,7 @@ async function handleCommand(body) {
           track.pendingEndMark = true;
           track.driveTo = null;
           frames = [frameBytes(0xA0, SLOT, 0)];
-          stateUpdates.push(() => { state.percent = 0; state.estop = false; });
+          stateUpdates.push(() => { if (state.percent > 0) track.netSeconds += state.direction === 'forward' ? STOP_ROLL_S : -STOP_ROLL_S; state.percent = 0; state.estop = false; });
           command = `journey stop — position ${posStr()}`;
         } else {
           track.journeyActive = true;
@@ -588,7 +655,7 @@ const server = http.createServer((req, res) => {
         power: state.power,
         lastCommand: state.lastCommand,
         events: state.events,
-        cal: CAL, slot: SLOT, port: COM_PORT, busy,
+        cal: CAL, slot: SLOT, port: COM_PORT, busy, queue: cmdQueue.length,
         position: {
           netSeconds: track.netSeconds, // + forward of home, - reverse of home
           pctOfJourney: track.journeySeconds > 0 ? (track.netSeconds / track.journeySeconds) * 100 : null,
@@ -606,7 +673,7 @@ const server = http.createServer((req, res) => {
       req.on('end', async () => {
         let body;
         try { body = JSON.parse(raw || '{}'); } catch { return sendJSON(res, 400, { ok: false, result: 'BAD_JSON' }); }
-        const out = await handleCommand(body);
+        const out = await enqueueCommand(body);
         return sendJSON(res, out.ok ? 200 : 400, out);
       });
       return;
