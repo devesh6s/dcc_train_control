@@ -506,17 +506,25 @@ function applyState(s) {
   }
 }
 
+// poll every 500 ms — the same cadence the server's position accumulator
+// uses — so the bar/dot updates chain smoothly (500 ms transition per
+// 500 ms update) instead of stepping once per second
+let polling = false;
 async function poll() {
+  if (polling) return; // skip the tick if the previous fetch is still out
+  polling = true;
   try {
     const s = await fetch('/api/state').then(r => r.json());
     applyState(s);
   } catch (e) {
     setStatus('server unreachable — is it running?', 'bad');
+  } finally {
+    polling = false;
   }
 }
 buildFGrid();
 poll();
-setInterval(poll, 1000);
+setInterval(poll, 500);
 </script>
 </body>
 </html>
