@@ -407,12 +407,12 @@ $('powerBtn').onclick = () => send({ type: 'power', on: powerState !== 'on' });
 let journeyActive = false;
 let dotDragging = false;
 let lastPosPct = null;
+// no confirm dialog: the button label already says what it will do
+// ("▶ Calibrate boundaries" / "■ Stop — this position becomes END"), so a
+// click acts immediately
 $('journeyBtn').onclick = () => {
-  if (journeyActive) {
-    if (confirm('Stop the run? The loco halts and its position becomes the END of the track (100%).')) send({ type: 'journey', action: 'stop' });
-  } else {
-    if (confirm('Calibrate boundaries? Home is set at the loco\'s current position and it rolls forward at 3%. Stop it when you reach the end of the track — that spot becomes 100%.')) send({ type: 'journey', action: 'start' });
-  }
+  if (journeyActive) send({ type: 'journey', action: 'stop' });
+  else send({ type: 'journey', action: 'start' });
 };
 
 // green marker: drag it to a position on the bar — the loco drives there
